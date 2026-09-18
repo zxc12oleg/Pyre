@@ -179,7 +179,7 @@ const int _summarizeThreshold = 10;
 /// Cap on how many valid checkpoints we feed back into the LLM as
 /// context when generating a fresh one, and how many we inject into
 /// the chat's system prompt. Keeps prompt size bounded on long chats.
-const int kMaxCheckpointsInPrompt = 5;
+const int kMaxCheckpointsInPrompt = 40;
 
 /// Cap on how many checkpoints we RETAIN per chat. Each is a full narrative
 /// summary blob; the append-only chain grows without bound on long chats and
@@ -187,7 +187,7 @@ const int kMaxCheckpointsInPrompt = 5;
 /// the most-recent [_kMaxRetainedCheckpoints] (by append order) — far more than
 /// the [kMaxCheckpointsInPrompt] / [kRecapCharBudget] the runtime ever reads,
 /// so the visible recap is unaffected; we only shed ancient history blobs.
-const int _kMaxRetainedCheckpoints = 60;
+const int _kMaxRetainedCheckpoints = 1000;
 
 /// Wave CY.18.220: soft character budget for the recap block injected into the
 /// chat system prompt every turn. Recaps are narrative (~600-750 words ≈
@@ -196,7 +196,7 @@ const int _kMaxRetainedCheckpoints = 60;
 /// content is established backstory that later messages already reinforce).
 /// Generous enough that a single big recap always survives intact (the newest
 /// checkpoint is never cut, even if it alone exceeds the budget).
-const int kRecapCharBudget = 9000;
+const int kRecapCharBudget = 150000;
 
 /// How many of the most-recent checkpoints are ALWAYS kept whole, regardless
 /// of the budget. The latest turn-to-turn continuity matters most.
