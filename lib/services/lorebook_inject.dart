@@ -26,15 +26,68 @@ import '../models/models.dart';
 const _kKeyRegexCacheMax = 2048;
 final Map<String, RegExp> _keyRegexCache = <String, RegExp>{};
 
+// ── Russian keys ───────────────────────────────────────────────────────
+//
+// A Cyrillic key matches its declined forms: «замок» → «замка», «замками».
+// This is a suffix list, not a morphological analyser: the word must start
+// where the key starts and may only continue with a known ending.
+
+final _cyrillic = RegExp(r'[а-яё]', caseSensitive: false);
+final _russianWord = RegExp(r'^[а-яё]+$', caseSensitive: false);
+
+/// Endings a dictionary form carries and loses when declined.
+final _dictionaryEnding =
+    RegExp(r'(ый|ий|ой|ая|яя|ое|ее|ые|ие|[аяоеыийь])$', caseSensitive: false);
+
+const _endings = '(?:иями|ями|ами|ыми|ими|ией|ого|его|ому|ему|ьев|ьям|ьями|'
+    'ов|ев|ей|ой|ою|ею|ом|ем|ам|ям|ах|ях|ым|им|ых|их|ый|ий|ая|яя|ое|ее|ые|ие|'
+    'ую|юю|ию|ия|ии|ью|ья|ьи|[аяоеыиуюйь])';
+
+String _foldYo(String s) => s.replaceAll('ё', 'е').replaceAll('Ё', 'Е');
+
+String _russianWordPattern(String word) {
+  if (!_russianWord.hasMatch(word)) return RegExp.escape(word);
+  final ending = _dictionaryEnding.firstMatch(word);
+  var stem = word;
+  if (ending != null && ending.start >= 2) {
+    stem = word.substring(0, ending.start);
+  }
+  // Fleeting vowel: замок → замк-, отец → отц-.
+  final lower = word.toLowerCase();
+  if (word.length >= 4 && (lower.endsWith('ок') || lower.endsWith('ец'))) {
+    final head = word.substring(0, word.length - 2);
+    final vowel = word[word.length - 2];
+    final last = word[word.length - 1];
+    return '$head(?:$vowel$last|$last$_endings)$_endings?';
+  }
+  return '$stem$_endings?';
+}
+
+String _russianPattern(String key, bool wholeWords) {
+  if (!wholeWords) return RegExp.escape(key);
+  final body = key.splitMapJoin(
+    RegExp(r'[а-яё]+', caseSensitive: false),
+    onMatch: (m) => _russianWordPattern(m[0]!),
+    onNonMatch: (s) => s.isEmpty ? '' : RegExp.escape(s),
+  );
+  return '(?<![\\p{L}\\p{N}])$body(?![\\p{L}\\p{N}])';
+}
+
 RegExp _compileKeyCached(String key, bool caseSensitive, bool wholeWords) {
   // \x00 is never a valid key/flag char → unambiguous composite key.
   final cacheKey = '${caseSensitive ? 1 : 0}\x00${wholeWords ? 1 : 0}\x00$key';
   final hit = _keyRegexCache[cacheKey];
   if (hit != null) return hit;
-  final escaped = RegExp.escape(key);
-  final pattern =
-      wholeWords ? '(?<![A-Za-z0-9])$escaped(?![A-Za-z0-9])' : escaped;
-  final re = RegExp(pattern, caseSensitive: caseSensitive);
+  final RegExp re;
+  if (_cyrillic.hasMatch(key)) {
+    re = RegExp(_russianPattern(_foldYo(key), wholeWords),
+        caseSensitive: caseSensitive, unicode: true);
+  } else {
+    final escaped = RegExp.escape(key);
+    final pattern =
+        wholeWords ? '(?<![A-Za-z0-9])$escaped(?![A-Za-z0-9])' : escaped;
+    re = RegExp(pattern, caseSensitive: caseSensitive);
+  }
   if (_keyRegexCache.length >= _kKeyRegexCacheMax) _keyRegexCache.clear();
   _keyRegexCache[cacheKey] = re;
   return re;
@@ -458,5 +511,6 @@ bool _keyMatches(
 }) {
   // Reuse a cached compiled RegExp for this (key, caseSensitive, wholeWords)
   // — the scan recompiles per key per entry per prompt build otherwise.
-  return _compileKeyCached(key, caseSensitive, wholeWords).hasMatch(text);
+  return _compileKeyCached(key, caseSensitive, wholeWords)
+      .hasMatch(_cyrillic.hasMatch(key) ? _foldYo(text) : text);
 }

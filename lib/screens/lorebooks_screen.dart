@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/chat_api.dart';
 import '../services/lorebook_import.dart';
+import '../services/lorebook_ru_keys.dart';
 import '../services/token_estimate.dart';
 import '../state/app_store.dart';
 import '../theme.dart';
@@ -293,6 +295,14 @@ Future<void> _openLorebookKebab(BuildContext context, Lorebook l) async {
             },
           ),
           ListTile(
+            leading: const Icon(Icons.translate),
+            title: const Text('Add Russian keys'),
+            onTap: () {
+              Navigator.pop(sheet);
+              _addRussianKeys(store, l, messenger);
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.drive_file_rename_outline),
             title: const Text('Rename / describe'),
             onTap: () {
@@ -406,6 +416,36 @@ Future<void> _openLorebookKebab(BuildContext context, Lorebook l) async {
           ),
         ],
   );
+}
+
+Future<void> _addRussianKeys(
+  AppStore store,
+  Lorebook l,
+  ScaffoldMessengerState messenger,
+) async {
+  void say(String text) =>
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+  final provider = store.activeProvider;
+  if (provider == null) {
+    say('Set up a model provider first.');
+    return;
+  }
+  say('Adding Russian keys to "${l.name}"…');
+  try {
+    final count = await addRussianKeys(
+      l,
+      (messages) => completeChatStreamed(
+        provider: provider,
+        settings: store.modelSettings,
+        messages: messages,
+        debugTag: 'lore-ru-keys',
+      ),
+    );
+    store.updateLorebook(l);
+    say('Russian keys added to $count entries.');
+  } catch (e) {
+    say('Could not add Russian keys: $e');
+  }
 }
 
 // ── Embed into a card ────────────────────────────────────────────────────────

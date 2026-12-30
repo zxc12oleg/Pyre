@@ -1,0 +1,58 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pyre/models/models.dart';
+import 'package:pyre/services/lorebook_inject.dart';
+import 'package:pyre/services/lorebook_ru_keys.dart';
+
+bool fires(String key, String text) => evaluateLoreEntryTrigger(
+      text,
+      LoreEntry(id: 'e', keys: [key]),
+    ).triggered;
+
+void main() {
+  test('declined forms fire', () {
+    const cases = {
+      'эльф': 'Я говорю с эльфами',
+      'замок': 'мы подошли к замку',
+      'отец': 'письмо отца',
+      'королева': 'у королевы',
+      'Чёрный лес': 'вышли из черного леса',
+      'конь': 'верхом на коне',
+      'ад': 'врата ада',
+    };
+    cases.forEach((k, t) => expect(fires(k, t), isTrue, reason: '$k / $t'));
+  });
+
+  test('look-alike words stay quiet', () {
+    const cases = {
+      'ад': 'мне надо идти',
+      'кот': 'тот, который пришёл',
+      'лес': 'по лестнице',
+      'мир': 'мирный договор',
+    };
+    cases.forEach((k, t) => expect(fires(k, t), isFalse, reason: '$k / $t'));
+  });
+
+  test('latin keys behave as before', () {
+    expect(fires('elf', 'an Elf!'), isTrue);
+    expect(fires('elf', 'myself'), isFalse);
+  });
+
+  test('russian keys are appended, originals kept', () async {
+    final book = Lorebook(id: 'b', name: 'b', entries: [
+      LoreEntry(id: 'e', keys: ['elf'], content: 'Elves.'),
+    ]);
+    final n = await addRussianKeys(
+        book, (_) async => '```json\n{"0":["эльф","elf"]}\n```');
+    expect(n, 1);
+    expect(book.entries.single.keys, ['elf', 'эльф']);
+  });
+
+  test('bad reply leaves the book untouched', () async {
+    final book = Lorebook(id: 'b', name: 'b', entries: [
+      LoreEntry(id: 'e', keys: ['elf']),
+    ]);
+    await expectLater(
+        addRussianKeys(book, (_) async => 'sorry'), throwsFormatException);
+    expect(book.entries.single.keys, ['elf']);
+  });
+}
