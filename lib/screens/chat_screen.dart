@@ -20,6 +20,10 @@ import '../services/chat_persona.dart';
 import '../services/chat_prompt_builder.dart';
 import '../services/refusal_detector.dart';
 import '../services/generation_keepalive.dart';
+import '../services/attachment_store.dart';
+import '../services/image_describe.dart' show encodeImageDataUrl;
+import '../services/image_gen.dart';
+import '../services/secure_keys.dart';
 import '../services/lorebook_inject.dart';
 import '../services/live_sheet.dart' as lsheet;
 import '../services/llm_debug_log.dart';
@@ -3251,6 +3255,172 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _drawScene(Chat chat, Message m) async {
+    final store = context.read<AppStore>();
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) =>
+        messenger.showSnackBar(SnackBar(content: Text(text)));
+    final key = await SecureKeys.read(imageGenKeySlot);
+    final settings = store.imageGenSettings;
+    final provider = store.activeProvider;
+    if (!mounted) return;
+    if (key.isEmpty || settings.model.isEmpty) {
+      say('Set the Venice key and model in More → Image generation.');
+      return;
+    }
+    if (provider == null) {
+      say('Set up a model provider first.');
+      return;
+    }
+    final character = chat.characterSnapshots[m.characterId] ??
+        (chat.characterSnapshots.isEmpty
+            ? null
+            : chat.characterSnapshots.values.first);
+    say('Writing the picture prompt…');
+    Future<String> ask(ApiProvider p, List<ChatTurn> turns) =>
+        completeChatStreamed(
+          provider: p,
+          settings: store.modelSettings,
+          messages: turns,
+          debugTag: 'scene-image',
+        );
+    try {
+      final avatar = await resolveAvatarBytes(character?.avatar);
+      final avatarUrl =
+          avatar == null ? null : encodeImageDataUrl(avatar);
+      final card = character == null
+          ? ''
+          : '${character.name}\n${character.description}';
+      var look = settings.looks[character?.id] ?? '';
+      if (look.isEmpty && character != null) {
+        List<ChatTurn> lookTurns(String? picture) => [
+              ChatTurn('system', lookSystem),
+              ChatTurn('user', card,
+                  imageDataUrls: picture == null ? null : [picture]),
+            ];
+        try {
+          look = await ask(
+              store.visionProvider ?? provider, lookTurns(avatarUrl));
+        } catch (_) {
+          // The model cannot see pictures: describe from the card text.
+          look = '';
+        }
+        if (look.trim().isEmpty) look = await ask(provider, lookTurns(null));
+      }
+      final draft = await ask(provider, [
+        for (final (role, content) in scenePromptTurns(
+          messages: chat.messages,
+          upTo: m,
+          character: card,
+        ))
+          ChatTurn(role, content),
+      ]);
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      final lookField = TextEditingController(text: look.trim());
+      final sceneField = TextEditingController(text: draft.trim());
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Draw this scene'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: lookField,
+                  maxLines: 5,
+                  minLines: 2,
+                  decoration: const InputDecoration(
+                      labelText: 'Look and style (saved for this character)'),
+                ),
+                TextField(
+                  controller: sceneField,
+                  maxLines: 6,
+                  minLines: 3,
+                  decoration: const InputDecoration(labelText: 'Scene'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Generate'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final fixed = lookField.text.trim();
+      final prompt = [fixed, sceneField.text.trim()]
+          .where((t) => t.isNotEmpty)
+          .join(', ');
+      if (prompt.isEmpty) return;
+      if (character != null) {
+        final current = store.imageGenSettings;
+        current.looks[character.id] = fixed;
+        store.updateImageGenSettings(current);
+      }
+      say('Drawing…');
+      final image = await generateImage(
+        key: key,
+        settings: settings,
+        prompt: prompt,
+        seed: character == null ? null : characterSeed(character.id),
+        styleImage: avatarUrl,
+      );
+      final ref =
+          await externalizeImageBytes(image.bytes, mime: 'image/webp');
+      if (ref.isEmpty) throw Exception('Could not save the picture.');
+      store.setMessageImage(chat.id, m.id, ref);
+      messenger.hideCurrentSnackBar();
+      if (image.notice != null) say(image.notice!);
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      say('Picture failed: $e');
+    }
+  }
+
+  Widget _sceneImages(Chat chat, Message m) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final ref in m.images)
+              if (Lightbox.resolveImage(ref) case final picture?)
+                GestureDetector(
+                  onTap: () => Lightbox.show(context,
+                      dataUrl: ref, fallback: '🖼'),
+                  onLongPress: () async {
+                    final store = context.read<AppStore>();
+                    final ok = await confirmDelete(context,
+                        title: 'Delete this picture?',
+                        message: 'It will be removed from the message.');
+                    if (ok) {
+                      store.setMessageImage(chat.id, m.id, ref, remove: true);
+                    }
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image(
+                      image: picture,
+                      width: 240,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          const Icon(Icons.broken_image_outlined),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      );
+
   Future<void> _showMessageMenu(Chat chat, Message m) async {
     // Sub-task B: haptic on long-press toolbar open (mobile only).
     if (_isMobileForHaptics) HapticFeedback.selectionClick();
@@ -3280,6 +3450,15 @@ class _ChatScreenState extends State<ChatScreen> {
             // text explainer) are gone — the titles carry it. The cascade
             // note on Delete stays: it's live state (tells the user the
             // following messages go too).
+            ListTile(
+              leading:
+                  Icon(Icons.image_outlined, color: EmberColors.primary),
+              title: const Text('Draw this scene'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _drawScene(chat, m);
+              },
+            ),
             if (isLast && (isChar || isUser))
               ListTile(
                 leading: Icon(Icons.play_arrow_rounded,
@@ -5341,13 +5520,16 @@ class _ChatScreenState extends State<ChatScreen> {
                       // row it replaces (today's error UX is a SnackBar).
                       final showFallbackCard = _pendingFallback != null &&
                           _pendingFallback!.assistantId == m.id;
-                      final inner = (!hasCheckpoint && !showFallbackCard)
+                      final inner = (!hasCheckpoint &&
+                              !showFallbackCard &&
+                              m.images.isEmpty)
                           ? bubble
                           : Column(
                               crossAxisAlignment:
                                   CrossAxisAlignment.stretch,
                               children: [
                                 bubble,
+                                if (m.images.isNotEmpty) _sceneImages(chat, m),
                                 if (hasCheckpoint)
                                   _CheckpointDivider(
                                     onTap: () {

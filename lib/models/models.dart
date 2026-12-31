@@ -722,6 +722,51 @@ String _kindToString(MessageKind k) => switch (k) {
       MessageKind.char => 'char',
     };
 
+class ImageGenSettings {
+  String model;
+  String aspectRatio;
+
+  /// Both come from the model list and decide the request shape.
+  bool usesAspectRatio;
+  int promptLimit;
+  bool styleReferences;
+
+  /// Character id → appearance and art style, repeated in every picture.
+  Map<String, String> looks;
+
+  ImageGenSettings({
+    this.model = '',
+    this.aspectRatio = '1:1',
+    this.usesAspectRatio = false,
+    this.promptLimit = 1500,
+    this.styleReferences = false,
+    Map<String, String>? looks,
+  }) : looks = looks ?? {};
+
+  factory ImageGenSettings.fromJson(Map<String, dynamic> j) =>
+      ImageGenSettings(
+        model: (j['model'] as String?) ?? '',
+        aspectRatio: (j['aspectRatio'] as String?) ?? '1:1',
+        usesAspectRatio: (j['usesAspectRatio'] as bool?) ?? false,
+        promptLimit: _jInt(j['promptLimit']) ?? 1500,
+        styleReferences: (j['styleReferences'] as bool?) ?? false,
+        looks: {
+          if (j['looks'] is Map)
+            for (final e in (j['looks'] as Map).entries)
+              if (e.value is String) '${e.key}': e.value as String,
+        },
+      );
+
+  Map<String, dynamic> toJson() => {
+        'model': model,
+        'aspectRatio': aspectRatio,
+        'usesAspectRatio': usesAspectRatio,
+        'promptLimit': promptLimit,
+        'styleReferences': styleReferences,
+        'looks': looks,
+      };
+}
+
 class Message {
   String id;
   MessageKind kind;
@@ -748,6 +793,10 @@ class Message {
   /// (see [hiddenByGreetingVariant]). Null (every pre-existing message) =
   /// unbound, behavior identical to before.
   int? greetingVariant;
+
+  /// Generated scene pictures (`pyre://attachment/` refs). Display only, never
+  /// sent in the prompt.
+  List<String> images = [];
 
   Message({
     required this.id,
@@ -824,7 +873,9 @@ class Message {
       downstreamByVariant: ds,
       mtime: _jInt(j['mtime']) ?? 0,
       deleted: (j['deleted'] as bool?) ?? false,
-    )..greetingVariant = _jInt(j['greetingVariant']);
+    )
+      ..greetingVariant = _jInt(j['greetingVariant'])
+      ..images = _jStringList(j['images']);
   }
 
   Map<String, dynamic> toJson() => {
@@ -842,6 +893,7 @@ class Message {
         if (deleted) 'deleted': true,
         // Omitted when null — legacy blobs stay byte-identical.
         if (greetingVariant != null) 'greetingVariant': greetingVariant,
+        if (images.isNotEmpty) 'images': images,
       };
 }
 

@@ -11,6 +11,7 @@ import '../theme.dart';
 import '../services/lan_client.dart';
 import '../services/update_check.dart';
 import 'api_connections_screen.dart';
+import 'image_gen_screen.dart';
 import 'lan_connect_screen.dart';
 import 'network_settings_screen.dart';
 import 'backup_restore_screen.dart';
@@ -44,6 +45,12 @@ class MoreScreen extends StatelessWidget {
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
                     builder: (_) => const ApiConnectionsScreen()),
+              ),
+            ),
+            _MoreRow(
+              label: 'Image generation',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ImageGenScreen()),
               ),
             ),
             // Wave BC: BotBooru handle for the Character Creator's

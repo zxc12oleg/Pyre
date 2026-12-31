@@ -781,6 +781,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
             } else {
               store.chats.add(incoming);
             }
+            touchedRefs.addAll(messageImageRefs(incoming.messages));
             appliedAny = true;
             appliedCount++; // SYNC W5
           } catch (e) {

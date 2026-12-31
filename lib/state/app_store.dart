@@ -566,6 +566,7 @@ class AppStore extends ChangeNotifier {
   List<RegexRule> regexRules = [];
 
   ModelSettings modelSettings = ModelSettings();
+  ImageGenSettings imageGenSettings = ImageGenSettings();
   ChatSettings chatSettings = ChatSettings();
   MemorySettings memorySettings = MemorySettings();
   LiveSheetSettings liveSheetSettings = LiveSheetSettings();
@@ -954,6 +955,11 @@ class AppStore extends ChangeNotifier {
           'modelSettings',
           ModelSettings.fromJson,
           modelSettings);
+      imageGenSettings = _parseObject<ImageGenSettings>(
+          raw['imageGenSettings'],
+          'imageGenSettings',
+          ImageGenSettings.fromJson,
+          imageGenSettings);
       chatSettings = _parseObject<ChatSettings>(
           raw['chatSettings'],
           'chatSettings',
@@ -1684,6 +1690,7 @@ class AppStore extends ChangeNotifier {
       // Pyre 1.1 (F4): regex find/replace rules.
       'regexRules': regexRules.map((r) => r.toJson()).toList(),
       'modelSettings': modelSettings.toJson(),
+      'imageGenSettings': imageGenSettings.toJson(),
       'chatSettings': chatSettings.toJson(),
       'memorySettings': memorySettings.toJson(),
       'liveSheetSettings': liveSheetSettings.toJson(),
@@ -3405,6 +3412,29 @@ class AppStore extends ChangeNotifier {
   /// on, also drop every message that follows (chub-style "delete from
   /// here"). The [cascadeOverride] parameter lets callers (e.g. the
   /// "Truncate from here" action) force-enable cascade regardless of pref.
+  void updateImageGenSettings(ImageGenSettings settings) {
+    imageGenSettings = settings;
+    _bump();
+  }
+
+  /// Adds (or with [remove], drops) a scene picture on a message.
+  void setMessageImage(String chatId, String messageId, String ref,
+      {bool remove = false}) {
+    final chat = _chatById(chatId);
+    if (chat == null) return;
+    final i = chat.messages.indexWhere((m) => m.id == messageId);
+    if (i < 0) return;
+    final m = chat.messages[i];
+    m.images = [
+      for (final r in m.images)
+        if (r != ref) r,
+      if (!remove) ref,
+    ];
+    chat.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    m.mtime = chat.mtime = nextSyncMtime();
+    _bump();
+  }
+
   void removeMessage(String chatId, String messageId,
       {bool? cascadeOverride}) {
     final chat = _chatById(chatId);

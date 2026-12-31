@@ -8,6 +8,7 @@
 // hash is NOT in this set is an orphan that `AttachmentStore.gcOrphans` frees.
 
 import '../state/app_store.dart';
+import '../models/models.dart';
 import 'attachment_store.dart';
 
 /// Extract the `<sha256>` hash from a `pyre://attachment/<hash>` URL, or
@@ -64,6 +65,16 @@ Set<String> incomingRecordAttachmentRefs({
   return out;
 }
 
+/// Scene-picture refs of [messages], including stashed branches.
+Iterable<String> messageImageRefs(List<Message> messages) sync* {
+  for (final m in messages) {
+    yield* m.images;
+    for (final branch in m.downstreamByVariant.values) {
+      yield* messageImageRefs(branch);
+    }
+  }
+}
+
 /// Union of every attachment hash referenced anywhere in the store. The GC
 /// keeps a `.bin` alive as long as its hash is in this set, so a blob shared
 /// by (say) a character's gallery AND a persona's avatar survives until the
@@ -114,6 +125,7 @@ Set<String> collectReferencedAttachmentHashes(AppStore s) {
   // ignores non-pyre URLs, so adding these is a no-op while still inline.
   for (final c in s.chats) {
     add(c.customBackgroundDataUrl);
+    messageImageRefs(c.messages).forEach(add);
     // Bug 5 fix: also scan per-chat characterSnapshots. Group chats and
     // chats with deleted library characters keep a frozen snapshot that
     // may be the ONLY remaining referrer for an avatar/gallery blob. If
