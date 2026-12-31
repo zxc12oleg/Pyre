@@ -573,6 +573,7 @@ String buildUpdateBody({required Chat chat, required LiveSheetSnapshot active}) 
   final anchorIdx = chat.messages.indexWhere((m) => m.id == active.anchorMessageId);
   for (var i = anchorIdx + 1; i < chat.messages.length; i++) {
     final m = chat.messages[i];
+    if (m.isWhisper) continue; // secrets never enter the shared Live Sheet
     final role = switch (m.kind) {
       MessageKind.user => 'User',
       MessageKind.char => 'Character',
@@ -776,6 +777,7 @@ Future<Map<LiveSheetSection, List<LiveSheetFact>>?> _seedLiveSheetEntityBody({
   }
   body.writeln('\n## Conversation so far:');
   for (final m in chat.messages) {
+    if (m.isWhisper) continue;
     final role = switch (m.kind) {
       MessageKind.user => 'User',
       MessageKind.char => 'Character',

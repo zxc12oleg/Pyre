@@ -802,6 +802,16 @@ class Message {
   /// sent in the prompt.
   List<String> images = [];
 
+  /// Whisper: ids of the characters who heard this message. Empty (the default)
+  /// means everyone did. Whispers are also kept out of memory and Live Sheet.
+  List<String> heardBy = [];
+
+  bool get isWhisper => heardBy.isNotEmpty;
+
+  /// Null [characterId] (a party scene, or no single listener) hears no whispers.
+  bool isHeardBy(String? characterId) =>
+      !isWhisper || (characterId != null && heardBy.contains(characterId));
+
   Message({
     required this.id,
     required this.kind,
@@ -879,7 +889,8 @@ class Message {
       deleted: (j['deleted'] as bool?) ?? false,
     )
       ..greetingVariant = _jInt(j['greetingVariant'])
-      ..images = _jStringList(j['images']);
+      ..images = _jStringList(j['images'])
+      ..heardBy = _jStringList(j['heardBy']);
   }
 
   Map<String, dynamic> toJson() => {
@@ -898,6 +909,7 @@ class Message {
         // Omitted when null — legacy blobs stay byte-identical.
         if (greetingVariant != null) 'greetingVariant': greetingVariant,
         if (images.isNotEmpty) 'images': images,
+        if (heardBy.isNotEmpty) 'heardBy': heardBy,
       };
 }
 
@@ -1041,6 +1053,80 @@ class StoryBeat {
   StoryBeat clone() => StoryBeat(id: id, text: text, done: done, mtime: mtime);
 }
 
+/// Per-chat scene options, picked in the menu shown before a new chat starts.
+/// Everything defaults to off, so older chats behave exactly as before.
+class ChatModes {
+  /// Master switch for [dice], [hiddenGoals] and [noMercy].
+  bool rpg;
+  bool dice;
+  bool hiddenGoals;
+  bool noMercy;
+  bool livingWorld;
+  bool antiRepeat;
+
+  /// Adult fiction: allow explicit content and ask for no lecturing.
+  bool explicit;
+
+  /// Ask the model to keep places, poses and clothing consistent.
+  bool sceneState;
+
+  /// Character initiative: '' (card default), 'reserved' or 'leading'.
+  String initiative;
+
+  /// The user's own preferences, free text.
+  String yes;
+  String no;
+  String notNow;
+
+  ChatModes({
+    this.rpg = false,
+    this.dice = false,
+    this.hiddenGoals = false,
+    this.noMercy = false,
+    this.livingWorld = false,
+    this.antiRepeat = false,
+    this.explicit = false,
+    this.sceneState = false,
+    this.initiative = '',
+    this.yes = '',
+    this.no = '',
+    this.notNow = '',
+  });
+
+  factory ChatModes.fromJson(Map<String, dynamic> j) => ChatModes(
+        rpg: j['rpg'] == true,
+        dice: j['dice'] == true,
+        hiddenGoals: j['hiddenGoals'] == true,
+        noMercy: j['noMercy'] == true,
+        livingWorld: j['livingWorld'] == true,
+        antiRepeat: j['antiRepeat'] == true,
+        explicit: j['explicit'] == true,
+        sceneState: j['sceneState'] == true,
+        initiative: (j['initiative'] as String?) ?? '',
+        yes: (j['yes'] as String?) ?? '',
+        no: (j['no'] as String?) ?? '',
+        notNow: (j['notNow'] as String?) ?? '',
+      );
+
+  /// Only non-default values, so an untouched chat serialises to `{}`.
+  Map<String, dynamic> toJson() => {
+        if (rpg) 'rpg': true,
+        if (dice) 'dice': true,
+        if (hiddenGoals) 'hiddenGoals': true,
+        if (noMercy) 'noMercy': true,
+        if (livingWorld) 'livingWorld': true,
+        if (antiRepeat) 'antiRepeat': true,
+        if (explicit) 'explicit': true,
+        if (sceneState) 'sceneState': true,
+        if (initiative.isNotEmpty) 'initiative': initiative,
+        if (yes.trim().isNotEmpty) 'yes': yes.trim(),
+        if (no.trim().isNotEmpty) 'no': no.trim(),
+        if (notNow.trim().isNotEmpty) 'notNow': notNow.trim(),
+      };
+
+  bool get isDefault => toJson().isEmpty;
+}
+
 class Chat {
   String id;
   List<String> characterIds;
@@ -1147,6 +1233,9 @@ class Chat {
   /// stay byte-clean.
   bool partyMode;
 
+  /// Scene options chosen for this chat. Omitted from `toJson` when default.
+  ChatModes modes;
+
   Chat({
     required this.id,
     required this.characterIds,
@@ -1182,7 +1271,9 @@ class Chat {
     this.sceneLocation = '',
     this.title,
     this.partyMode = false,
-  })  : characterSnapshots = characterSnapshots ?? {},
+    ChatModes? modes,
+  })  : modes = modes ?? ChatModes(),
+        characterSnapshots = characterSnapshots ?? {},
         personaIds = personaIds ?? [],
         attachedLorebookIds = attachedLorebookIds ?? [],
         disabledInheritedLorebookIds = disabledInheritedLorebookIds ?? [],
@@ -1301,6 +1392,9 @@ class Chat {
       // (or one where the user never turned it on) stays off. A stored value
       // always wins.
       partyMode: (j['partyMode'] as bool?) ?? false,
+      modes: j['modes'] is Map
+          ? ChatModes.fromJson((j['modes'] as Map).cast<String, dynamic>())
+          : null,
     );
   }
 
@@ -1346,6 +1440,7 @@ class Chat {
         // Party mode: only persist when on, so every chat that never touched
         // this feature (the overwhelming default) stays byte-clean.
         if (partyMode) 'partyMode': true,
+        if (!modes.isDefault) 'modes': modes.toJson(),
         // Persona party: only persist the roster when actually set, so every
         // single-persona chat stays byte-clean.
         if (personaIds.isNotEmpty) 'personaIds': personaIds,

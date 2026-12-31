@@ -414,6 +414,7 @@ String _buildSummariserBody({
   for (var i = startExclusive + 1; i <= endInclusive; i++) {
     if (i < 0 || i >= chat.messages.length) continue;
     final m = chat.messages[i];
+    if (m.isWhisper) continue; // secrets never enter the shared recap
     final role = switch (m.kind) {
       MessageKind.user => 'User',
       MessageKind.char => 'Character',

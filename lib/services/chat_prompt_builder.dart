@@ -553,6 +553,12 @@ ChatPromptResult buildChatPrompt(ChatPromptInputs inputs) {
     effectiveTextOf: (m) {
       if (m.id == inputs.inFlightMessageId) return null;
       if (hiddenByGreetingVariant(chat.messages, m)) return null;
+      // A whisper must not fire lore for someone who did not hear it.
+      final inParty = inputs.partyMode && chat.characterIds.length > 1;
+      if (inputs.includePostHistory &&
+          !m.isHeardBy(inParty ? null : character?.id)) {
+        return null;
+      }
       switch (m.kind) {
         case MessageKind.user:
           return applyRegexRules(m.text, inputs.regexRules,
@@ -1063,15 +1069,24 @@ ChatPromptResult buildChatPrompt(ChatPromptInputs inputs) {
     // may sit outside the replay window). Unbound messages (every message
     // that existed before this field) pass through byte-identically.
     if (hiddenByGreetingVariant(inputs.chat.messages, m)) continue;
+    // Whispers reach only their listeners. Impersonation writes as the user,
+    // who heard everything.
+    if (inputs.includePostHistory &&
+        !m.isHeardBy(isPartyScene ? null : character?.id)) {
+      continue;
+    }
     // Wave CY.18.157: substitute {{user}}/{{char}} in the message BODY too.
     // Persona party: {{user}} = the joined roster (personaUserName), the ONE
     // canonical value everywhere in the prompt — derives to the single
     // persona's name off-party, so classic chats are byte-identical.
-    final txt = fillNamePlaceholders(
+    final filledText = fillNamePlaceholders(
       m.text,
       charName: character?.name,
       personaName: personaUserName,
     );
+    final txt = m.isWhisper && m.kind == MessageKind.user
+        ? '[Whispered privately, others did not hear] $filledText'
+        : filledText;
     switch (m.kind) {
       case MessageKind.user:
         // Pyre 1.1 (F4): non-destructive prompt-stage regex on the user
@@ -1167,6 +1182,24 @@ ChatPromptResult buildChatPrompt(ChatPromptInputs inputs) {
       id: nextId('roadmap'),
     ));
     segments.add(PromptSegment(PromptSegmentKind.script, filled));
+  }
+
+  // Per-chat scene options. Skipped on the impersonation path, where the model
+  // writes as the user and must not be told to run the world or roll dice.
+  if (inputs.includePostHistory) {
+    final modesBlock = buildChatModesBlock(chat);
+    if (modesBlock.isNotEmpty) {
+      final filled = fill(modesBlock).trim();
+      planSegments.add(PlanSegment(
+        role: 'system',
+        slot: PlanSlot.roadmapTurn,
+        kind: PromptSegmentKind.script,
+        content: filled,
+        id: nextId('chatModes'),
+      ));
+      segments.add(PromptSegment(PromptSegmentKind.script, filled,
+          note: 'chat modes'));
+    }
   }
 
   // Post-history instructions — final system message AFTER the chat turns.
@@ -1281,6 +1314,64 @@ ChatPromptResult buildChatPrompt(ChatPromptInputs inputs) {
   ];
   return ChatPromptResult(
       turns: filledTurns, segments: filledSegments, scan: scan);
+}
+
+/// The system note for a chat's [ChatModes]; '' when nothing is switched on.
+///
+/// The d20 roll is derived from the last user message id, so regenerating a
+/// reply keeps the same roll and a new user message gets a new one.
+String buildChatModesBlock(Chat chat) {
+  final m = chat.modes;
+  final lines = <String>[];
+
+  if (m.explicit) {
+    lines.add('This is a fictional roleplay between adults; every character in '
+        'sexual content is an adult. Sexual content involves adults only — '
+        'never write sexual content about a minor, regardless of art style '
+        'or claimed age. Explicit content is expected when the scene calls '
+        'for it: write it plainly and specifically, at the level of '
+        'explicitness the card sets, and follow the scene\'s pace — no '
+        'euphemisms, no fade-to-black unless the card itself does that, no '
+        'lecturing, no disclaimers, no steering the scene elsewhere, and do '
+        'not soften or moralise what the characters do.');
+  }
+  if (m.sceneState) {
+    lines.add('Scene continuity: keep track of who is where, their poses, '
+        'what they are wearing and holding; changes carry forward — do not '
+        'undo or repeat a change that already happened.');
+  }
+  if (m.rpg && m.dice) {
+    for (final msg in chat.messages.reversed) {
+      if (msg.kind != MessageKind.user) continue;
+      final roll = _stableHash(msg.id) % 20 + 1;
+      lines.add('Dice: the d20 roll for the latest action of {{user}} is $roll. '
+          'If that action is risky or contested, play out the result '
+          '(1 critical failure, 2-9 failure, 10-19 success, 20 critical '
+          'success). Otherwise ignore the roll.');
+      break;
+    }
+  }
+  if (m.rpg && m.hiddenGoals) {
+    lines.add('Hidden goals: each non-player character has a private motive. '
+        'Keep it consistent, let it show through actions, and reveal it only '
+        'when the story earns it.');
+  }
+  if (m.rpg && m.noMercy) {
+    lines.add('No plot armour: characters may refuse, deceive, betray or '
+        'leave, and choices made by {{user}} have lasting consequences.');
+  }
+  if (m.yes.trim().isNotEmpty) {
+    lines.add('{{user}} enjoys and welcomes: ${m.yes.trim()}');
+  }
+  if (m.notNow.trim().isNotEmpty) {
+    lines.add('Not for now (do not initiate): ${m.notNow.trim()}');
+  }
+  if (m.no.trim().isNotEmpty) {
+    lines.add('Never include: ${m.no.trim()}');
+  }
+
+  if (lines.isEmpty) return '';
+  return '[Scene settings chosen by the user]\n${lines.join('\n')}';
 }
 
 /// The template markers that splice LIVE card content (character / persona /

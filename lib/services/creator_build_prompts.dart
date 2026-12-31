@@ -34,6 +34,7 @@ QUALITY RULES (apply to every value you write):
 - Anti-seed-collapse: do NOT just echo or lightly expand the user's seed idea. The original seed should be at most ~30% of the result — build a fuller, fleshed-out character around it.
 - Stated traits must manifest: if the character is described as (e.g.) half-Japanese/half-Irish, shy, or a NEET, those facts must concretely show up in the relevant fields — not merely asserted once.
 - Frank and adult where the card calls for it: intimate, anatomical, and kink fields must be explicit and specific (this app is adult-friendly), never euphemistic or coy — when the batch contains such fields.
+- Adults only: sexual content involves adults only. Never write or preserve sexual content about a minor, regardless of art style or claimed age.
 - Named inner circle: relationship fields name real people with names, ages, and the bond — never "his mother" or "a friend" placeholders.
 - No meta: no author notes, no "as an AI", no fourth-wall breaks, no "this character is designed to…". Stay fully in-world.''';
 
@@ -352,7 +353,13 @@ String _buildBatchRequest(
           'content — if you are not changing it, echo the current value '
           'verbatim.\n'
           '4. Output every requested key, including the unchanged ones (with '
-          'their verbatim current value).');
+          'their verbatim current value).\n'
+          '5. Never launder the card: do NOT tone down, censor, euphemise, or '
+          '"make more tasteful" any NSFW, kinky, violent, or dark material '
+          'you were not explicitly asked to change. Preserve the author\'s '
+          'voice and explicitness exactly — but sexual content involves '
+          'adults only: never preserve or write sexual content about a '
+          'minor, regardless of art style or claimed age.');
     }
   }
 

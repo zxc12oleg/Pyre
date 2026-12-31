@@ -140,6 +140,149 @@ Map<String, int> lastUsedAtByPersona(List<Chat> chats) {
   return m;
 }
 
+/// The scene-options step before a new chat. Null means the user backed out.
+Future<ChatModes?> _pickChatModes(NavigatorState navigator) =>
+    navigator.push<ChatModes>(
+      MaterialPageRoute(builder: (_) => const _ChatModesScreen()),
+    );
+
+void _applyChatModes(AppStore store, Chat chat, ChatModes modes) {
+  if (modes.isDefault) return;
+  chat.modes = modes;
+  store.touchChat(chat);
+}
+
+class _ChatModesScreen extends StatefulWidget {
+  const _ChatModesScreen();
+
+  @override
+  State<_ChatModesScreen> createState() => _ChatModesScreenState();
+}
+
+class _ChatModesScreenState extends State<_ChatModesScreen> {
+  ChatModes _modes = ChatModes();
+  final _yes = TextEditingController();
+  final _no = TextEditingController();
+  final _notNow = TextEditingController();
+
+  @override
+  void dispose() {
+    _yes.dispose();
+    _no.dispose();
+    _notNow.dispose();
+    super.dispose();
+  }
+
+  void _preset(ChatModes modes) => setState(() => _modes = modes);
+
+  Widget _toggle(String title, bool value, ValueChanged<bool> onChanged) =>
+      SwitchListTile(
+        title: Text(title),
+        value: value,
+        onChanged: (v) => setState(() => onChanged(v)),
+      );
+
+  Widget _field(String label, TextEditingController controller) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: TextField(
+          controller: controller,
+          minLines: 1,
+          maxLines: 3,
+          decoration: InputDecoration(labelText: label),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Настройки сцены')),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 16),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                ActionChip(
+                  label: const Text('Обычный RP'),
+                  onPressed: () => _preset(ChatModes()),
+                ),
+                ActionChip(
+                  label: const Text('Живой RP'),
+                  onPressed: () => _preset(ChatModes(
+                    livingWorld: true,
+                    antiRepeat: true,
+                    sceneState: true,
+                    initiative: 'leading',
+                  )),
+                ),
+                ActionChip(
+                  label: const Text('RPG'),
+                  onPressed: () => _preset(ChatModes(
+                    rpg: true,
+                    dice: true,
+                    hiddenGoals: true,
+                    noMercy: true,
+                    livingWorld: true,
+                  )),
+                ),
+              ],
+            ),
+          ),
+          _toggle('Откровенно, без нотаций (18+)', _modes.explicit,
+              (v) => _modes.explicit = v),
+          _toggle('Следить за сценой', _modes.sceneState,
+              (v) => _modes.sceneState = v),
+          _toggle('RPG-режим', _modes.rpg, (v) => _modes.rpg = v),
+          if (_modes.rpg) ...[
+            _toggle('Кубики', _modes.dice, (v) => _modes.dice = v),
+            _toggle('Скрытые цели', _modes.hiddenGoals,
+                (v) => _modes.hiddenGoals = v),
+            _toggle('Без поддавков', _modes.noMercy,
+                (v) => _modes.noMercy = v),
+          ],
+          _toggle('Живой мир', _modes.livingWorld,
+              (v) => _modes.livingWorld = v),
+          _toggle('Меньше повторов', _modes.antiRepeat,
+              (v) => _modes.antiRepeat = v),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'reserved', label: Text('Сдержанно')),
+                ButtonSegment(value: '', label: Text('По карточке')),
+                ButtonSegment(value: 'leading', label: Text('Инициативно')),
+              ],
+              selected: {_modes.initiative},
+              onSelectionChanged: (s) =>
+                  setState(() => _modes.initiative = s.first),
+            ),
+          ),
+          _field('Да, мне нравится', _yes),
+          _field('Не сейчас', _notNow),
+          _field('Никогда', _no),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: FilledButton(
+            onPressed: () {
+              _modes
+                ..yes = _yes.text.trim()
+                ..notNow = _notNow.text.trim()
+                ..no = _no.text.trim();
+              Navigator.pop(context, _modes);
+            },
+            child: const Text('Начать чат'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Wave CY.18.1: shared entry point for "start a new chat with this
 /// character". Honours [ChatSettings.askPersonaOnNewChat] uniformly
 /// — when on, opens the full-screen [PersonaPickerScreen] first and
@@ -169,8 +312,10 @@ Future<void> startNewChatWithPersonaPrompt(
   // long-lived NavigatorState up front and gate on ITS mounted instead.
   final navigator = Navigator.of(context);
   if (!store.chatSettings.askPersonaOnNewChat) {
+    final modes = await _pickChatModes(navigator);
+    if (modes == null || !navigator.mounted) return;
     final fresh = store.startChatWith(primary);
-    if (!navigator.mounted) return;
+    _applyChatModes(store, fresh, modes);
     final route = MaterialPageRoute(
       builder: (_) => ChatScreen(chatId: fresh.id),
     );
@@ -195,8 +340,11 @@ Future<void> startNewChatWithPersonaPrompt(
     ),
   );
   if (!navigator.mounted || picks == null) return;
+  final modes = await _pickChatModes(navigator);
+  if (modes == null || !navigator.mounted) return;
   final fresh = store.startChatWith(primary);
   store.setChatPersonaParty(fresh.id, picks);
+  _applyChatModes(store, fresh, modes);
   final route = MaterialPageRoute(
     builder: (_) => ChatScreen(chatId: fresh.id),
   );
@@ -313,7 +461,10 @@ Future<void> startNewGroupChat(
     for (final id in memberIds) store.characterById(id),
   ].whereType<Character>().toList();
   if (members.isEmpty) return;
+  final modes = await _pickChatModes(navigator);
+  if (modes == null || !navigator.mounted) return;
   final fresh = store.startChatWith(members.first);
+  _applyChatModes(store, fresh, modes);
   for (final m in members.skip(1)) {
     store.addCharacterToChat(fresh.id, m);
   }

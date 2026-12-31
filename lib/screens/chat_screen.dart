@@ -19,6 +19,8 @@ import '../services/web_download.dart';
 import '../services/chat_persona.dart';
 import '../services/chat_prompt_builder.dart';
 import '../services/refusal_detector.dart';
+import '../services/rp_dynamics.dart';
+import '../widgets/rp_controls.dart';
 import '../services/generation_keepalive.dart';
 import '../services/attachment_store.dart';
 import '../services/image_describe.dart' show encodeImageDataUrl;
@@ -474,6 +476,83 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Which character should respond next. Defaults to the primary.
   String? _responderId;
+  String? _whisperTo;
+
+  String _listenerName(AppStore store, Chat chat, String id) =>
+      (chat.characterSnapshots[id] ?? store.characterById(id))?.name ??
+      'Недоступный персонаж';
+
+  Future<void> _pickWhisper(Chat chat) async {
+    final store = context.read<AppStore>();
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const ListTile(
+            title: Text('Кому шепнуть?'),
+            subtitle: Text('Только на один обмен. Шёпот и ответ останутся '
+                'в чате, но не попадут в память и Live Sheet. За пределами '
+                'контекста персонаж забудет секрет.'),
+          ),
+          for (final id in chat.characterIds)
+            ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: Text(_listenerName(store, chat, id)),
+              onTap: () => Navigator.pop(sheet, id),
+            ),
+        ]),
+      ),
+    );
+    if (!mounted || id == null || _generating) return;
+    setState(() {
+      _whisperTo = id;
+      _responderId = id;
+    });
+    _inputFocus.requestFocus();
+  }
+
+  // Never silently downgrade a private retry or branch to a public turn.
+  bool _pinListener(Chat chat, String? id) {
+    if (id == null) return true;
+    final store = context.read<AppStore>();
+    if (chat.partyMode || chat.characterIds.length < 2 ||
+        !chat.characterIds.contains(id) ||
+        (chat.characterSnapshots[id] ?? store.characterById(id)) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Шёпот недоступен. Проверь состав группы и режим Party.'),
+      ));
+      return false;
+    }
+    _responderId = id;
+    return true;
+  }
+
+  // Existing slots keep their author even if the responder picker changed.
+  // Never borrow a different character's private history for a missing author.
+  bool _pinTurnAuthor(Chat chat, Message message) {
+    final author = message.kind == MessageKind.char ? message.characterId : null;
+    if (message.isWhisper) {
+      final listener = author ?? message.heardBy.first;
+      return message.isHeardBy(listener) && _pinListener(chat, listener);
+    }
+    if (message.kind != MessageKind.char || chat.partyMode) return true;
+    final id = author ?? chat.primaryCharacterId;
+    if (id == null) return true;
+    if (!chat.characterIds.contains(id) ||
+        (chat.characterSnapshots[id] ?? context.read<AppStore>().characterById(id)) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Автор реплики недоступен. Проверь состав чата.'),
+      ));
+      return false;
+    }
+    _responderId = id;
+    return true;
+  }
+
+  // Text written for the user can be posted publicly.
+  Chat _publicHistory(Chat chat) => chat.messages.any((m) => m.isWhisper)
+      ? (Chat.fromJson(chat.toJson())..messages.removeWhere((m) => m.isWhisper))
+      : chat;
 
   /// Guide (Part 2 — "Guide the reply"): a transient, ONE-SHOT instruction
   /// armed by the user for the NEXT Send. It is NEVER written to chat history,
@@ -658,6 +737,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // stream is writing into) and the rest of the response would land in
     // a dead bubble until onDone fires.
     if (_generating) return;
+    if (m.kind == MessageKind.user && m.isWhisper) {
+      if (!_pinListener(chat, m.heardBy.first)) return;
+      setState(() => _whisperTo = m.heardBy.first);
+    }
     // Sub-task B: haptic on add-variant (mobile only).
     if (_isMobileForHaptics) HapticFeedback.lightImpact();
     _clearPendingFallback(); // audit C1
@@ -1284,6 +1367,13 @@ class _ChatScreenState extends State<ChatScreen> {
     if (chat == null) return;
     final text = _inputCtl.text.trim();
     if (_generating) return;
+    final listener = _whisperTo;
+    if (!_pinListener(chat, listener)) return;
+    if (listener != null && text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Введи текст шёпота.')));
+      return;
+    }
     // Continuing after a `+` on an OOC/Scene note that was left blank: drop the
     // stale empty branch so it doesn't linger above the new turn (Gui).
     _pruneStaleEmptyBranch(chat);
@@ -1296,7 +1386,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Slash command interception — handled locally, no LLM round-trip.
     // Only runs when the user actually typed something; an empty send is
     // a "let the character take another turn" gesture, not a command.
-    if (text.isNotEmpty && _handleSlashCommand(text, store, chat)) {
+    if (listener == null && text.isNotEmpty && _handleSlashCommand(text, store, chat)) {
       _inputCtl.clear();
       return;
     }
@@ -1315,6 +1405,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     _inputCtl.clear();
+    _whisperTo = null;
 
     // Guide (Part 2 — "Guide the reply"): consume the armed one-shot guide for
     // THIS send only. Move it into `_inFlightGuide` (read by every
@@ -1344,7 +1435,8 @@ class _ChatScreenState extends State<ChatScreen> {
           chat.messages.isNotEmpty ? chat.messages.last : null;
       if (last != null &&
           last.kind == MessageKind.user &&
-          last.text.trim().isEmpty) {
+          last.text.trim().isEmpty &&
+          (last.isWhisper ? last.heardBy.first : null) == listener) {
         store.updateMessageText(chat.id, last.id, text);
       } else {
         store.addMessage(
@@ -1353,13 +1445,13 @@ class _ChatScreenState extends State<ChatScreen> {
             id: newId('msg'),
             kind: MessageKind.user,
             variants: [text],
-          ),
+          )..heardBy = [?listener],
         );
       }
     }
 
     // Start a fresh assistant turn for the just-appended user message.
-    await _startFreshAssistantTurn(store, chat);
+    await _startFreshAssistantTurn(store, chat, listener: listener);
   }
 
   /// Design study round 3: the provider preflight prompt. Shown by [_send] when
@@ -1388,7 +1480,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// first fallback candidate. Extracted verbatim from `_send` so the Retry
   /// path (`_retryGeneration`) can reuse it. The caller must already have
   /// appended whatever user / scene / OOC turn this reply responds to.
-  Future<void> _startFreshAssistantTurn(AppStore store, Chat chat) async {
+  Future<void> _startFreshAssistantTurn(AppStore store, Chat chat,
+      {String? listener}) async {
+    if (!_pinListener(chat, listener)) return;
     // Start assistant turn (empty, will stream into it)
     final assistantId = newId('msg');
     _streamMessageId = assistantId;
@@ -1416,7 +1510,7 @@ class _ChatScreenState extends State<ChatScreen> {
         kind: MessageKind.char,
         characterId: isPartyTurn ? null : character?.id,
         variants: [''],
-      ),
+      )..heardBy = [?listener],
     );
     setState(() {
       _generating = true;
@@ -1456,7 +1550,8 @@ class _ChatScreenState extends State<ChatScreen> {
       return _regenerateMessage(chat, last, guide: _inFlightGuide);
     }
     _clearPendingFallback();
-    await _startFreshAssistantTurn(store, chat);
+    await _startFreshAssistantTurn(store, chat,
+        listener: last.isWhisper ? last.heardBy.first : null);
   }
 
   /// Wave CY.18.99: open a stream into [assistantId] using the provider
@@ -1508,9 +1603,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // backends also continue. Unset = no turn appended = byte-identical
     // requests (goldens untouched). The display below seeds the reply with
     // the prefill and mergeContinuationText dedupes backends that echo it.
+    final speakerId = _activeResponderId(chat);
     final prefill = resolveStartReplyWith(
       raw: store.activePreset?.startReplyWith,
-      charName: _primaryCharacter(store, chat)?.name ?? '',
+      charName: speakerId == null ? '' : _listenerName(store, chat, speakerId),
       userName: _chatPersona(store, chat)?.name ?? 'User',
     );
     if (prefill != null) turns.add(ChatTurn('assistant', prefill));
@@ -1592,6 +1688,7 @@ class _ChatScreenState extends State<ChatScreen> {
           provider: provider,
         ),
         onDone: () {
+          _streamSub = null; // A completed stream needs no cancellation on retry.
           _keepAliveStop();
           if (!mounted) return;
           // Fix 1: the turn is settling — flush the last coalesced chunk to
@@ -1877,6 +1974,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final store = context.read<AppStore>();
     final chat = _chat(store);
+    if (chat == null) return;
+    final slot = chat.messages.where((m) => m.id == pf.assistantId).firstOrNull;
+    if (slot == null || !_pinTurnAuthor(chat, slot)) return;
     setState(() {
       _pendingFallback = null;
       _fallbackIndex = targetIndex;
@@ -1897,10 +1997,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _contextTrimAttempts = 0;
     // Clear the failed/refused content from the slot so it isn't shown
     // during the new stream (buildTurns already skips _streamMessageId).
-    if (chat != null) {
-      store.updateMessageText(chat.id, pf.assistantId, '',
-          variantIndex: _streamVariantIndex);
-    }
+    store.updateMessageText(chat.id, pf.assistantId, '',
+        variantIndex: _streamVariantIndex);
     _runGenerationInto(pf.assistantId);
   }
 
@@ -2308,7 +2406,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final store = context.read<AppStore>();
     final character = _primaryCharacter(store, chat);
     final persona = _chatPersona(store, chat);
-    final msgs = chat.messages
+    final msgs = chat.messages.where((m) => !m.isWhisper)
         .where((m) =>
             m.kind == MessageKind.user ||
             m.kind == MessageKind.char ||
@@ -2616,7 +2714,12 @@ class _ChatScreenState extends State<ChatScreen> {
       lookupBook: store.lorebookById,
       inFlightMessageId: _streamMessageId,
       regexRules: store.regexRules,
-      guideNote: guideNote,
+      guideNote: includePostHistory
+          ? rpDirection(chat,
+              responderId: responderId,
+              inFlightId: _streamMessageId,
+              guide: guideNote)
+          : guideNote,
       guidePosition: guideSettings.injectionPosition,
       includePostHistory: includePostHistory,
       // Party mode: `chat.partyMode` is the single source of truth (default
@@ -2916,6 +3019,15 @@ class _ChatScreenState extends State<ChatScreen> {
                       Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => MemoryScreen(chatId: chat.id),
                       ));
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.tune),
+                    title: const Text('Динамика чата'),
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      showRpControls(context, chat.modes,
+                          () => store.touchChat(chat));
                     },
                   ),
                   ListTile(
@@ -3309,7 +3421,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       final draft = await ask(provider, [
         for (final (role, content) in scenePromptTurns(
-          messages: chat.messages,
+          messages: chat.messages.where((msg) => !msg.isWhisper).toList(),
           upTo: m,
           character: card,
           safeMode: settings.safeMode,
@@ -3451,7 +3563,7 @@ class _ChatScreenState extends State<ChatScreen> {
             // text explainer) are gone — the titles carry it. The cascade
             // note on Delete stays: it's live state (tells the user the
             // following messages go too).
-            ListTile(
+            if (!m.isWhisper) ListTile(
               leading:
                   Icon(Icons.image_outlined, color: EmberColors.primary),
               title: const Text('Draw this scene'),
@@ -3609,6 +3721,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (last.kind != MessageKind.char && last.kind != MessageKind.user) {
       return;
     }
+    if (!_pinTurnAuthor(chat, last)) return;
     final isUserExtend = last.kind == MessageKind.user;
 
     _streamMessageId = last.id;
@@ -3624,11 +3737,15 @@ class _ChatScreenState extends State<ChatScreen> {
           'No provider configured. Open "More → API Connections".');
       return;
     }
-    final turns = _buildTurns(store, chat);
+    final turns = _buildTurns(
+        store, isUserExtend && !last.isWhisper ? _publicHistory(chat) : chat);
     // Continue nudge — preset override if provided (ST presets define it
     // as `continue_nudge_prompt`), else our default.
     final preset = store.activePreset;
-    final speakerName = _primaryCharacter(store, chat)?.name ?? '';
+    final speakerId = _activeResponderId(chat);
+    final speakerName = speakerId == null
+        ? ''
+        : _listenerName(store, chat, speakerId);
     // Wave CY.14: pull the tail of the current text into the nudge so
     // the model can't "helpfully restart" the message after the user
     // edited it. Just saying "continue" was leaving room for models
@@ -3754,6 +3871,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // server) and render a friendly snackbar per kind.
         onError: (e) => _finishWithError(e.toString(), originalError: e),
         onDone: () {
+          _streamSub = null; // A completed stream needs no cancellation on retry.
           _keepAliveStop(); // Wave BM
           if (!mounted) return;
           // Final merged write — also covers a short (<24 char)
@@ -3878,7 +3996,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // Impersonate/Guide fix: drop the preset's post-history (char-voice
     // "stay in character") instructions — they contradict the OOC "write as
     // {{user}}" turn appended just below, which triggered refusals.
-    final turns = _buildTurns(store, chat, includePostHistory: false);
+    // A suggested user reply may be sent publicly. Do not feed it private
+    // exchanges. Leave the live chat and its branches untouched.
+    final turns = _buildTurns(store, _publicHistory(chat),
+        includePostHistory: false);
     // Impersonation prompt — preset override if provided (ST presets define
     // it as `impersonation_prompt`), else our default. Wave CW tuned the
     // default; Wave CX.1 added the examples nudge. Guide Part 2 extracted the
@@ -3984,6 +4105,7 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         },
         onDone: () {
+          _streamSub = null; // A completed stream needs no cancellation on retry.
           _keepAliveStop(); // Wave BM
           if (!mounted) return;
           setState(() => _generating = false);
@@ -4061,21 +4183,32 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: EmberColors.bgPanel,
         title: Text(title),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          maxLines: 4,
-          minLines: 1,
-          textCapitalization: TextCapitalization.sentences,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (v) {
-            final t = v.trim();
-            if (t.isNotEmpty) Navigator.pop(ctx, t);
-          },
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-          ),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              maxLines: 4,
+              minLines: 1,
+              textCapitalization: TextCapitalization.sentences,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (v) {
+                final t = v.trim();
+                if (t.isNotEmpty) Navigator.pop(ctx, t);
+              },
+              decoration: InputDecoration(
+                hintText: hint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            PaceChoices(onPick: (pace) {
+              final custom = ctl.text.trim();
+              Navigator.pop(ctx, custom.isEmpty ? pace : '$custom\n$pace');
+            }),
+          ],
         ),
         actions: [
           TextButton(
@@ -4796,6 +4929,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // server) and render a friendly snackbar per kind.
         onError: (e) => _finishWithError(e.toString(), originalError: e),
         onDone: () {
+          _streamSub = null; // A completed stream needs no cancellation on retry.
           _keepAliveStop();
           if (!mounted) return;
           _settleStreamingNotifier();
@@ -4993,6 +5127,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_generating) return;
     _clearPendingFallback(); // audit C1
     if (m.kind != MessageKind.char) return;
+    if (!_pinTurnAuthor(chat, m)) return;
     // Audit round 15 (MED): a guided regenerate stamps its guide into the
     // in-flight slot so a post-error snackbar Retry finds it (Retry threads
     // `_inFlightGuide` — without this stamp a "Regenerate with guide" that
@@ -5072,6 +5207,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // server) and render a friendly snackbar per kind.
         onError: (e) => _finishWithError(e.toString(), originalError: e),
         onDone: () {
+          _streamSub = null; // A completed stream needs no cancellation on retry.
           _keepAliveStop(); // Wave BM
           if (!mounted) return;
           _settleStreamingNotifier();
@@ -5521,7 +5657,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       // row it replaces (today's error UX is a SnackBar).
                       final showFallbackCard = _pendingFallback != null &&
                           _pendingFallback!.assistantId == m.id;
-                      final inner = (!hasCheckpoint &&
+                      final inner = (!m.isWhisper && !hasCheckpoint &&
                               !showFallbackCard &&
                               m.images.isEmpty)
                           ? bubble
@@ -5529,6 +5665,11 @@ class _ChatScreenState extends State<ChatScreen> {
                               crossAxisAlignment:
                                   CrossAxisAlignment.stretch,
                               children: [
+                                if (m.isWhisper)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: Text('🔒 Шёпот · ${m.heardBy.map((id) => _listenerName(store, chat, id)).join(", ")}'),
+                                  ),
                                 bubble,
                                 if (m.images.isNotEmpty) _sceneImages(chat, m),
                                 if (hasCheckpoint)
@@ -5612,7 +5753,14 @@ class _ChatScreenState extends State<ChatScreen> {
               // Wave CY.18.44: lock the responder during streaming so
               // the in-flight bubble's avatar / name don't get swapped
               // out from under the reply currently being authored.
-              disabled: _generating,
+              disabled: _generating || _whisperTo != null,
+            ),
+          if (_whisperTo != null)
+            InputChip(
+              avatar: const Icon(Icons.lock_outline, size: 16),
+              label: Text('Шепнуть · ${_listenerName(store, chat, _whisperTo!)}',
+                  overflow: TextOverflow.ellipsis),
+              onDeleted: () => setState(() => _whisperTo = null),
             ),
           // Guide (Part 2 — Action 1): the dismissible "armed guide" chip. Only
           // shows when a one-shot guide is armed AND the feature is enabled.
@@ -5636,6 +5784,9 @@ class _ChatScreenState extends State<ChatScreen> {
             onAddSys: store.chatSettings.systemNoteEnabled
                 ? () =>
                     _promptAuxAndAdd(chat, MessageKind.system, 'system note')
+                : null,
+            onWhisper: chat.characterIds.length > 1 && !chat.partyMode
+                ? () => _pickWhisper(chat)
                 : null,
             onGuideReply:
                 store.guideSettings.enabled ? _armGuideForReply : null,
@@ -7271,6 +7422,7 @@ class _InputBar extends StatelessWidget {
   // Guide (Part 2): "Guide the reply" menu entry. Only surfaced when the
   // feature is enabled (callback non-null).
   final VoidCallback? onGuideReply;
+  final VoidCallback? onWhisper;
   // "Guide my message" — the guided upgrade of Impersonate (outline +
   // perspective). DECOUPLED from one-tap "Impersonate me". Only surfaced when
   // the Guide feature is enabled (callback non-null).
@@ -7286,6 +7438,7 @@ class _InputBar extends StatelessWidget {
     required this.onAddOOC,
     this.onAddSys,
     this.onGuideReply,
+    this.onWhisper,
     this.onGuideMessage,
   });
 
@@ -7320,6 +7473,7 @@ class _InputBar extends StatelessWidget {
               enabled: !generating,
               color: EmberColors.bgElevated,
               onSelected: (value) {
+                if (value == 'whisper') onWhisper?.call();
                 if (value == 'guide') onGuideReply?.call();
                 if (value == 'guidemsg') onGuideMessage?.call();
                 if (value == 'impersonate') onImpersonate();
@@ -7327,6 +7481,15 @@ class _InputBar extends StatelessWidget {
                 if (value == 'sys') onAddSys?.call();
               },
               itemBuilder: (_) => [
+                if (onWhisper != null)
+                  const PopupMenuItem<String>(
+                    value: 'whisper',
+                    child: Row(children: [
+                      Icon(Icons.lock_outline, size: 16),
+                      SizedBox(width: 10),
+                      Text('Шепнуть…'),
+                    ]),
+                  ),
                 // Guide (Part 2 — Action 1): arm a one-shot guide for the next
                 // Send. Only present when the Guide feature is enabled.
                 if (onGuideReply != null)

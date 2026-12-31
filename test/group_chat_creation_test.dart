@@ -127,6 +127,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Create chat'));
     await tester.pumpAndSettle();
+    // The scene-options step sits between the picker and the new chat.
+    await tester.tap(find.text('Начать чат'));
+    await tester.pumpAndSettle();
 
     // THE bug: with a dead context the flow silently bailed — no chat.
     expect(store.chats.length, 1,
