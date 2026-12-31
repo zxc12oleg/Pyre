@@ -20,6 +20,7 @@ import '../services/chat_persona.dart';
 import '../services/chat_prompt_builder.dart';
 import '../services/refusal_detector.dart';
 import '../services/rp_dynamics.dart';
+import '../services/world_background.dart';
 import '../widgets/rp_controls.dart';
 import '../services/generation_keepalive.dart';
 import '../services/attachment_store.dart';
@@ -648,6 +649,12 @@ class _ChatScreenState extends State<ChatScreen> {
     // message), not the top. ChatScreen is pushed fresh per chat so this
     // runs once on entry; nothing has scrolled yet, so jumping is expected.
     _scrollToBottomOnOpen();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      WorldBackground.opened(widget.chatId, () => mounted &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          !_generating && _inputCtl.text.trim().isEmpty);
+    });
   }
 
   /// Jump to the newest message when the chat first opens.

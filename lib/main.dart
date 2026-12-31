@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'services/attachment_store.dart';
+import 'services/world_background.dart';
+import 'screens/chat_screen.dart' show ChatScreen;
 import 'services/card_import.dart';
 import 'services/desktop_shortcuts.dart';
 import 'services/error_log.dart';
@@ -174,6 +176,7 @@ Future<void> main() async {
   // Web took the early-return branch above with RemoteBackend.
   final store = AppStore(storage: LocalBackend());
   await store.load();
+  await WorldBackground.start(store);
   // Wave CY.18.70: install the sync loop after the store is loaded so
   // the engine sees real data when it kicks its first tick. Wires
   // AppLifecycleState observer + 30s poll timer (only while paired +
@@ -270,6 +273,26 @@ Future<void> main() async {
   // action that opens the release page in their browser.
   _scheduleUpdateCheck(store);
   runApp(PyreApp(store: store));
+  WorldBackground.navigatorReady( (id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!store.chats.any((c) => c.id == id && !c.deleted)) return;
+      final nav = _rootNavKey.currentState;
+      if (nav == null) return;
+      final route = '/world/$id';
+      var found = false;
+      nav.popUntil((r) {
+        found = r.settings.name == route;
+        return true;
+      });
+      if (!found) {
+        nav.push(MaterialPageRoute<void>(
+          settings: RouteSettings(name: route),
+          builder: (_) => ChatScreen(chatId: id),
+        ));
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  });
 }
 
 /// Wave CY.18.81: web-only boot path. Used by main() when the page

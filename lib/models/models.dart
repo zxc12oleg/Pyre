@@ -1127,6 +1127,28 @@ class ChatModes {
   bool get isDefault => toJson().isEmpty;
 }
 
+/// One autonomous "living world" attempt. An empty [messageId] means the
+/// request failed or the character stayed silent; it still counts to the limit.
+class WorldEvent {
+  int at;
+  String note;
+  String messageId;
+
+  WorldEvent({required this.at, this.note = '', this.messageId = ''});
+
+  factory WorldEvent.fromJson(Map<String, dynamic> j) => WorldEvent(
+        at: _jInt(j['at']) ?? 0,
+        note: (j['note'] as String?) ?? '',
+        messageId: (j['messageId'] as String?) ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'at': at,
+        if (note.isNotEmpty) 'note': note,
+        if (messageId.isNotEmpty) 'messageId': messageId,
+      };
+}
+
 class Chat {
   String id;
   List<String> characterIds;
@@ -1235,6 +1257,9 @@ class Chat {
 
   /// Scene options chosen for this chat. Omitted from `toJson` when default.
   ChatModes modes;
+
+  /// Autonomous attempts, oldest first. Omitted from `toJson` when empty.
+  List<WorldEvent> worldEvents = [];
 
   Chat({
     required this.id,
@@ -1395,7 +1420,10 @@ class Chat {
       modes: j['modes'] is Map
           ? ChatModes.fromJson((j['modes'] as Map).cast<String, dynamic>())
           : null,
-    );
+    )..worldEvents = [
+        for (final e in (j['worldEvents'] as List?) ?? const [])
+          if (e is Map) WorldEvent.fromJson(e.cast<String, dynamic>()),
+      ];
   }
 
   Map<String, dynamic> toJson() => {
@@ -1441,6 +1469,8 @@ class Chat {
         // this feature (the overwhelming default) stays byte-clean.
         if (partyMode) 'partyMode': true,
         if (!modes.isDefault) 'modes': modes.toJson(),
+        if (worldEvents.isNotEmpty)
+          'worldEvents': worldEvents.map((e) => e.toJson()).toList(),
         // Persona party: only persist the roster when actually set, so every
         // single-persona chat stays byte-clean.
         if (personaIds.isNotEmpty) 'personaIds': personaIds,

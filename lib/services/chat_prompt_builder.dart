@@ -38,6 +38,7 @@ import 'preset_assembly.dart';
 import 'prompt_plan.dart';
 import 'regex_rules.dart';
 import 'story_roadmap.dart' as roadmap;
+import 'world_tick.dart' show buildWorldTimeBlock;
 
 // ===========================================================================
 // CHAT prompt assembly
@@ -1187,7 +1188,9 @@ ChatPromptResult buildChatPrompt(ChatPromptInputs inputs) {
   // Per-chat scene options. Skipped on the impersonation path, where the model
   // writes as the user and must not be told to run the world or roll dice.
   if (inputs.includePostHistory) {
-    final modesBlock = buildChatModesBlock(chat);
+    final modesBlock = [buildChatModesBlock(chat), buildWorldTimeBlock(chat)]
+        .where((s) => s.isNotEmpty)
+        .join('\n');
     if (modesBlock.isNotEmpty) {
       final filled = fill(modesBlock).trim();
       planSegments.add(PlanSegment(
