@@ -64,6 +64,16 @@ android {
         if (System.getenv("PYRE_DEV") == "true") {
             applicationIdSuffix = ".dev"
             manifestPlaceholders["appLabel"] = "Pyre Dev"
+            // Fork build counter: the number of commits, so local and CI
+            // builds agree and every new commit installs over the last one.
+            val build = providers.exec {
+                commandLine("git", "rev-list", "--count", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().trim().toIntOrNull()
+            if (build != null) {
+                versionCode = build
+                versionNameSuffix = "-fork.$build"
+            }
         }
     }
 

@@ -13,6 +13,8 @@ jobs:
       PYRE_DEV: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the commit count
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,6 +24,20 @@ jobs:
           flutter-version: '3.44.0'
           channel: stable
           cache: true
+      - name: Restore the fork signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.PYRE_DEV_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PYRE_DEV_KEYSTORE_PASSWORD }}
+        run: |
+          # Fail rather than ship an APK that cannot update the installed one.
+          test -n "$KEYSTORE_B64" && test -n "$KEYSTORE_PASSWORD"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pyre-dev.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/pyre-dev.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=pyre-dev"
+          } > android/key.properties
       - run: flutter pub get
       - run: flutter build apk --release --dart-define=PYRE_DEV=true
       - uses: actions/upload-artifact@v4
