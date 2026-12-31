@@ -3312,6 +3312,7 @@ class _ChatScreenState extends State<ChatScreen> {
           messages: chat.messages,
           upTo: m,
           character: card,
+          safeMode: settings.safeMode,
         ))
           ChatTurn(role, content),
       ]);

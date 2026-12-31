@@ -1,7 +1,7 @@
 // Scene images through the Venice API.
 //
 // The chat model writes an English prompt from the recent messages, Venice
-// draws it. `safe_mode` is always sent as true.
+// draws it. Send safe_mode explicitly to override the API key default.
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -117,7 +117,7 @@ Future<GeneratedImage> generateImage({
     'prompt': prompt.length > settings.promptLimit
         ? prompt.substring(0, settings.promptLimit)
         : prompt,
-    'safe_mode': true,
+    'safe_mode': settings.safeMode,
     'format': 'webp',
     'return_binary': false,
     'seed': ?seed,
@@ -145,7 +145,7 @@ Future<GeneratedImage> generateImage({
       notice: r.headers['x-venice-is-content-violation'] == 'true'
           ? 'Venice blocked this picture.'
           : r.headers['x-venice-is-blurred'] == 'true'
-              ? 'Venice blurred this picture (safe mode).'
+              ? 'Venice blurred this picture.'
               : null,
     );
   } finally {
@@ -179,8 +179,14 @@ const _promptSystem =
     'prompt under 700 characters: action, pose and expression, clothes only '
     'if they changed, place, lighting, mood. The character\'s looks and the '
     'art style are added separately, do not repeat them. No names, no '
-    'dialogue, no real people. Keep it safe for work: no nudity or sexual '
-    'content. Reply with the prompt only.';
+    'dialogue, no real people. Reply with the prompt only.';
+
+const _safeScene = 'Keep it safe for work: no nudity or sexual content.';
+const _adultScene =
+    'Preserve intimate details present in the excerpt only for clearly adult '
+    'fictional characters. Use a non-photorealistic illustration for adult '
+    'scenes. If any participant is underage or age is unclear, keep the scene '
+    'nonsexual and fully clothed. Do not add intimacy to ordinary scenes.';
 
 /// Turns for the chat model: who [character] is and the last few
 /// messages up to and including [upTo].
@@ -188,6 +194,7 @@ List<(String, String)> scenePromptTurns({
   required List<Message> messages,
   required Message upTo,
   required String character,
+  required bool safeMode,
 }) {
   final end = messages.indexWhere((m) => m.id == upTo.id);
   final shown = [
@@ -196,7 +203,7 @@ List<(String, String)> scenePromptTurns({
   ];
   final recent = shown.skip(shown.length > 6 ? shown.length - 6 : 0);
   return [
-    ('system', _promptSystem),
+    ('system', '$_promptSystem ${safeMode ? _safeScene : _adultScene}'),
     (
       'user',
       'Character:\n$character\n\nExcerpt:\n'

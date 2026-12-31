@@ -8,7 +8,7 @@ import 'package:pyre/services/attachment_refs.dart';
 import 'package:pyre/services/image_gen.dart';
 
 void main() {
-  test('pixel request: safe mode on, size capped, notice surfaced', () async {
+  test('pixel request: safe mode off by default, size capped, notice surfaced', () async {
     late Map<String, dynamic> sent;
     final client = MockClient((r) async {
       sent = jsonDecode(r.body) as Map<String, dynamic>;
@@ -22,11 +22,32 @@ void main() {
       prompt: 'p',
       client: client,
     );
-    expect(sent['safe_mode'], true);
+    expect(sent['safe_mode'], false);
     expect([sent['width'], sent['height']], [1280, 720]);
     expect(sent.containsKey('aspect_ratio'), false);
     expect(image.bytes, utf8.encode('hi'));
     expect(image.notice, contains('blurred'));
+  });
+
+  test('old settings disable blur and explicit choices survive reload', () {
+    expect(ImageGenSettings.fromJson({'model': 'm'}).safeMode, isFalse);
+    for (final enabled in [true, false]) {
+      final saved = ImageGenSettings(safeMode: enabled).toJson();
+      expect(ImageGenSettings.fromJson(saved).safeMode, enabled);
+    }
+  });
+
+  test('scene instructions follow the Venice safe mode switch', () {
+    final message = Message(id: 'a', kind: MessageKind.char);
+    String instruction(bool enabled) => scenePromptTurns(
+          messages: [message],
+          upTo: message,
+          character: 'A fictional adult',
+          safeMode: enabled,
+        ).first.$2;
+    expect(instruction(true), contains('Keep it safe for work'));
+    expect(instruction(false), isNot(contains('Keep it safe for work')));
+    expect(instruction(false), contains('Preserve intimate details'));
   });
 
   test('aspect-ratio model sends no width/height', () async {
@@ -39,12 +60,13 @@ void main() {
       generateImage(
         key: 'k',
         settings: ImageGenSettings(
-            model: 'm', aspectRatio: '3:4', usesAspectRatio: true),
+            model: 'm', aspectRatio: '3:4', usesAspectRatio: true, safeMode: true),
         prompt: 'p',
         client: client,
       ),
       throwsA(predicate((e) => '$e'.contains('API key'))),
     );
+    expect(sent['safe_mode'], true);
     expect(sent['aspect_ratio'], '3:4');
     expect(sent.containsKey('width'), false);
   });

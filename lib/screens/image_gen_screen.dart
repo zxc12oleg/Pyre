@@ -67,10 +67,11 @@ class _ImageGenScreenState extends State<ImageGenScreen> {
     final ratios = current != null && current.aspectRatios.isNotEmpty
         ? current.aspectRatios
         : _ratios;
-    void save(VeniceImageModel? m, String ratio) =>
+    void save(VeniceImageModel? m, String ratio, {bool? safeMode}) =>
         store.updateImageGenSettings(ImageGenSettings(
           model: m?.id ?? s.model,
           aspectRatio: ratio,
+          safeMode: safeMode ?? s.safeMode,
           usesAspectRatio: m?.aspectRatios.isNotEmpty ?? s.usesAspectRatio,
           promptLimit: m?.promptLimit ?? s.promptLimit,
           styleReferences: m?.styleReferences ?? s.styleReferences,
@@ -126,8 +127,15 @@ class _ImageGenScreenState extends State<ImageGenScreen> {
               onChanged: (r) => save(current, r!),
             ),
           const SizedBox(height: 12),
-          const Text('Long-press a chat message and pick "Draw this scene". '
-              'Venice safe mode is always on.'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Venice safe mode'),
+            subtitle: const Text('Keep scene descriptions safe for work and '
+                'ask Venice to blur adult images.'),
+            value: s.safeMode,
+            onChanged: (value) => save(null, s.aspectRatio, safeMode: value),
+          ),
+          const Text('Long-press a chat message and pick "Draw this scene".'),
         ],
       ),
     );

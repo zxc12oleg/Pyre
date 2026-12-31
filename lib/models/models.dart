@@ -724,6 +724,7 @@ String _kindToString(MessageKind k) => switch (k) {
 
 class ImageGenSettings {
   String model;
+  bool safeMode;
   String aspectRatio;
 
   /// Both come from the model list and decide the request shape.
@@ -736,6 +737,7 @@ class ImageGenSettings {
 
   ImageGenSettings({
     this.model = '',
+    this.safeMode = false,
     this.aspectRatio = '1:1',
     this.usesAspectRatio = false,
     this.promptLimit = 1500,
@@ -746,6 +748,7 @@ class ImageGenSettings {
   factory ImageGenSettings.fromJson(Map<String, dynamic> j) =>
       ImageGenSettings(
         model: (j['model'] as String?) ?? '',
+        safeMode: (j['safeMode'] as bool?) ?? false,
         aspectRatio: (j['aspectRatio'] as String?) ?? '1:1',
         usesAspectRatio: (j['usesAspectRatio'] as bool?) ?? false,
         promptLimit: _jInt(j['promptLimit']) ?? 1500,
@@ -759,6 +762,7 @@ class ImageGenSettings {
 
   Map<String, dynamic> toJson() => {
         'model': model,
+        'safeMode': safeMode,
         'aspectRatio': aspectRatio,
         'usesAspectRatio': usesAspectRatio,
         'promptLimit': promptLimit,
