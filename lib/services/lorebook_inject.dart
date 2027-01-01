@@ -43,6 +43,25 @@ const _endings = '(?:иями|ями|ами|ыми|ими|ией|ого|его|�
     'ов|ев|ей|ой|ою|ею|ом|ем|ам|ям|ах|ях|ым|им|ых|их|ый|ий|ая|яя|ое|ее|ые|ие|'
     'ую|юю|ию|ия|ии|ью|ья|ьи|[аяоеыиуюйь])';
 
+/// Endings for one declension class. The full list above let «Лена» fire on
+/// «лень» and «Катя» on «кат», so common classes get only their own forms.
+/// A bare stem (genitive plural, «книг») is allowed for long stems only.
+String _endingsFor(String dictionaryEnding, int stemLength) {
+  final bare = stemLength >= 4 ? '?' : '';
+  return switch (dictionaryEnding) {
+    'а' => '(?:а|ы|и|е|у|ой|ою|ей|ею|ам|ами|ах)$bare',
+    'я' => '(?:я|и|е|ю|ей|ею|ям|ями|ях|й|ь)$bare',
+    'о' || 'е' => '(?:о|е|а|я|у|ю|ом|ем|ам|ям|ами|ями|ах|ях)$bare',
+    'ь' => '(?:ь|я|ю|е|и|ем|ью|ей|ям|ями|ях)',
+    'й' => '(?:й|я|ю|е|и|ем|ев|ям|ями|ях)',
+    '' => '(?:а|у|ом|ем|е|ы|и|ов|ев|ей|ой|ам|ами|ах|ым|ых|ыми)?',
+    // «герой» is a noun too: героя, героем.
+    'ой' => '(?:$_endings|о(?:я|ю|е|и|ем|ев|ям|ями|ях))?',
+    // Adjectives, plural keys and short words keep the permissive list.
+    _ => '$_endings?',
+  };
+}
+
 String _foldYo(String s) => s.replaceAll('ё', 'е').replaceAll('Ё', 'Е');
 
 String _russianWordPattern(String word) {
@@ -60,7 +79,11 @@ String _russianWordPattern(String word) {
     final last = word[word.length - 1];
     return '$head(?:$vowel$last|$last$_endings)$_endings?';
   }
-  return '$stem$_endings?';
+  // A short word whose vowel could not be cut (ending.start < 2) stays loose.
+  final dictionary = ending == null
+      ? ''
+      : (stem == word ? null : ending[0]!.toLowerCase());
+  return '$stem${dictionary == null ? '$_endings?' : _endingsFor(dictionary, stem.length)}';
 }
 
 String _russianPattern(String key, bool wholeWords) {

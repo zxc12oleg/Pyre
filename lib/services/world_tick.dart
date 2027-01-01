@@ -4,7 +4,9 @@
 
 import '../models/models.dart';
 import 'chat_api.dart' show ChatTurn, stripStreamArtifacts;
-import 'chat_prompt_builder.dart' show buildChatModesBlock;
+import 'chat_prompt_builder.dart'
+    show buildChatModesBlock, buildSinglePersonaBlock;
+import 'lorebook_inject.dart' show scanLorebookHits;
 import 'memory.dart' show buildRecapBlock;
 
 /// Background requests allowed per rolling 24 hours, across all chats.
@@ -22,6 +24,7 @@ const int kWorldQuietUntil = 9;
 
 const int _kHistoryMessages = 12;
 const int _kEventsKept = 20;
+const int _kNotesInPrompt = 5;
 const String _kEventMarker = 'EVENT:';
 const String _kSkipMarker = 'SKIP';
 
@@ -111,6 +114,8 @@ List<ChatTurn> buildWorldTickTurns(
   required Character character,
   required String userName,
   required DateTime now,
+  Persona? persona,
+  List<Lorebook> books = const [],
 }) {
   String fill(String s) => s
       .replaceAll('{{char}}', character.name)
@@ -119,15 +124,6 @@ List<ChatTurn> buildWorldTickTurns(
   // Dice belong to the user's actions, and there is none here.
   final options = Chat.fromJson(chat.toJson())..modes.dice = false;
 
-  final system = [
-    'You are ${character.name} in an ongoing roleplay with $userName.',
-    character.description,
-    character.personality,
-    character.scenario,
-    buildRecapBlock(chat),
-    buildChatModesBlock(options),
-  ].where((s) => s.trim().isNotEmpty).join('\n\n');
-
   final visible = chat.messages
       .where((m) =>
           !m.deleted &&
@@ -135,6 +131,28 @@ List<ChatTurn> buildWorldTickTurns(
           (m.kind == MessageKind.user || m.kind == MessageKind.char) &&
           m.text.trim().isNotEmpty)
       .toList();
+  final lore = scanLorebookHits(
+    books,
+    visible,
+    fillMacros: fill,
+    sceneCharacterNames: [character.name],
+    effectiveTextOf: (m) => stripStreamArtifacts(m.text),
+  );
+  final personaText =
+      persona == null ? '' : buildSinglePersonaBlock(persona).trim();
+
+  final system = [
+    'You are ${character.name} in an ongoing roleplay with $userName.',
+    character.description,
+    character.personality,
+    character.scenario,
+    if (personaText.isNotEmpty) 'About $userName:\n$personaText',
+    ...lore.hits.map((e) => e.content),
+    buildRecapBlock(chat),
+    buildWorldEventsBlock(chat),
+    buildChatModesBlock(options),
+  ].where((s) => s.trim().isNotEmpty).join('\n\n');
+
   final from = visible.length > _kHistoryMessages
       ? visible.length - _kHistoryMessages
       : 0;
@@ -222,6 +240,25 @@ const List<String> _kWeekdays = [
   'Saturday',
   'Sunday',
 ];
+
+/// What happened off screen, from the notes of messages still in the chat.
+/// [exceptMessageId] keeps a regeneration from seeing its own old note.
+String buildWorldEventsBlock(Chat chat, {String? exceptMessageId}) {
+  if (!chat.modes.livingWorld) return '';
+  final present = {
+    for (final m in chat.messages)
+      if (!m.deleted && m.id != exceptMessageId) m.id,
+  };
+  final notes = [
+    for (final e in chat.worldEvents)
+      if (e.note.isNotEmpty && present.contains(e.messageId)) '- ${e.note}',
+  ];
+  if (notes.isEmpty) return '';
+  final from = notes.length > _kNotesInPrompt
+      ? notes.length - _kNotesInPrompt
+      : 0;
+  return '[What happened off screen]\n${notes.skip(from).join('\n')}';
+}
 
 /// Real-time note for a normal reply; '' unless the user came back after a
 /// break. Derived from message timestamps, so a regeneration sees the same.

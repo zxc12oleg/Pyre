@@ -102,6 +102,33 @@ void main() {
     expect(turns.map((t) => t.content).join(), isNot(contains('text secret')));
   });
 
+  test('persona, lore and off-screen notes reach the request', () {
+    final chat = _chat();
+    final event = recordWorldAttempt(chat, _noon);
+    final sent = applyWorldTick(
+        chat, event, const WorldTickResult('hi', 'It rained.'),
+        now: _noon);
+    final turns = buildWorldTickTurns(chat,
+        character: Character(id: 'c', name: 'Sera'),
+        userName: 'Ann',
+        persona: Persona(id: 'p', name: 'Ann', description: 'Ann is a smith.'),
+        books: [
+          Lorebook(id: 'b', name: 'b', entries: [
+            LoreEntry(id: 'e', keys: ['text'], content: 'The city floats.'),
+          ]),
+        ],
+        now: _noon);
+    final system = turns.first.content;
+
+    expect(system, contains('Ann is a smith.'));
+    expect(system, contains('The city floats.'));
+    expect(system, contains('It rained.'));
+    expect(
+        buildWorldEventsBlock(chat, exceptMessageId: sent.id), isEmpty);
+    sent.deleted = true;
+    expect(buildWorldEventsBlock(chat), isEmpty);
+  });
+
   test('the time note appears only after a real break', () {
     final chat = _chat();
     expect(buildWorldTimeBlock(chat), isEmpty);

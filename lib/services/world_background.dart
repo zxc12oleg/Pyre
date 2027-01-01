@@ -9,6 +9,7 @@ import '../models/models.dart';
 import '../state/app_store.dart';
 import 'chat_api.dart';
 import 'chat_persona.dart';
+import 'lorebook_inject.dart' show collectBoundLorebooks;
 import 'world_tick.dart';
 
 /// Both entry points (opening a chat and Android's periodic job) share
@@ -64,14 +65,24 @@ class WorldRunner {
           store.chatPrimaryProvider(chat)?.id == provider.id;
       await store.flushPersist();
       if (!current()) return null;
+      final persona = chatPersonaFor(store, chat);
       final turns = buildWorldTickTurns(
         chat,
         character: character,
-        userName: chatPersonaFor(store, chat)?.name ?? 'User',
+        userName: persona?.name ?? 'User',
+        persona: persona,
+        books: collectBoundLorebooks(
+          chat: chat,
+          persona: persona,
+          lookupBook: store.lorebookById,
+          lookupCharacter: store.characterById,
+        ),
         now: now,
       );
       final settings = ModelSettings.fromJson(store.modelSettings.toJson());
-      settings.maxTokens = settings.maxTokens.clamp(1, 384);
+      // Reasoning models spend tokens before the message; a tight cap returned
+      // nothing and still used up the attempt. The instruction keeps it short.
+      settings.maxTokens = settings.maxTokens.clamp(2048, 4096);
       final reply =
           await (request?.call(turns) ??
                   completeChatStreamed(
