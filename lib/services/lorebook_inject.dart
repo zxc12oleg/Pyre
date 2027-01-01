@@ -64,8 +64,103 @@ String _endingsFor(String dictionaryEnding, int stemLength) {
 
 String _foldYo(String s) => s.replaceAll('ё', 'е').replaceAll('Ё', 'Е');
 
+/// Forms the ending rules cannot build, keyed by the dictionary form (ё folded
+/// to е). Each value is a pattern matching the extra forms in lower case.
+const _irregularForms = <String, String>{
+  // Fleeting vowel. -ок and -ец words are handled by rule below.
+  'день': 'дн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'пень': 'пн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'камень': 'камн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'корень': 'корн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'ремень': 'ремн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'парень': 'парн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'огонь': 'огн(?:я|ю|ем|е|и|ей|ям|ями|ях)',
+  'лев': 'льв(?:а|у|ом|е|ы|ов|ам|ами|ах|ица|ицы|ице|ицу|ицей)',
+  'лед': 'льд(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'сон': 'сн(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'пес': 'пс(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'рот': 'рт(?:а|у|ом|ы|ов|ам|ами|ах)',
+  'лоб': 'лб(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'мох': 'мх(?:а|у|ом|е|и|ов|ам|ами|ах)',
+  'шов': 'шв(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'орел': 'орл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'осел': 'осл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'козел': 'козл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'котел': 'котл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'узел': 'узл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'угол': 'угл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'посол': 'посл(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'ветер': 'ветр(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'ковер': 'ковр(?:а|у|ом|е|ы|ов|ам|ами|ах)',
+  'павел': 'павл(?:а|у|ом|е)',
+  'заяц': 'зайц(?:а|у|ем|е|ы|ев|ам|ами|ах)',
+  'палец': 'пальц(?:а|у|ем|е|ы|ев|ам|ами|ах)',
+  // Genitive plural with an inserted vowel.
+  'окно': 'окон',
+  'сестра': 'сестер',
+  'письмо': 'писем',
+  'кольцо': 'колец',
+  'земля': 'земель',
+  'капля': 'капель',
+  'деревня': 'деревень',
+  'кукла': 'кукол',
+  'игла': 'игл',
+  'число': 'чисел',
+  'кресло': 'кресел',
+  'весло': 'весел',
+  // Stem changes and suppletive plurals.
+  'мать': 'матер(?:и|ью|ей|ям|ями|ях)',
+  'дочь': 'дочер(?:и|ью|ей|ям|ьми|ями|ях)',
+  'имя': 'имен(?:и|ем|а|ам|ами|ах)?',
+  'время': 'времен(?:и|ем|а|ам|ами|ах)?',
+  'знамя': 'знамен(?:и|ем|а|ам|ами|ах)?',
+  'друг': 'друз(?:ья|ей|ьям|ьями|ьях)',
+  'брат': 'брать(?:я|ев|ям|ями|ях)',
+  'муж': 'муж(?:ья|ей|ьям|ьями|ьях)',
+  'сын': 'сынов(?:ья|ей|ьям|ьями|ьях)',
+  'человек': 'люд(?:и|ей|ям|ьми|ях)',
+  'ребенок': 'дет(?:и|ей|ям|ьми|ях)',
+  'ухо': 'уш(?:и|ей|ам|ами|ах)',
+  'небо': 'небес(?:а|ам|ами|ах)?',
+  'чудо': 'чудес(?:а|ам|ами|ах)?',
+  'дерево': 'деревь(?:я|ев|ям|ями|ях)',
+  'крыло': 'крыль(?:я|ев|ям|ями|ях)',
+  'стул': 'стуль(?:я|ев|ям|ями|ях)',
+  'хозяин': 'хозяе(?:в|ва|вам|вами|вах)',
+  'господин': 'господ(?:а|ам|ами|ах)?',
+};
+
+/// The extra forms of [word], or null when the ending rules are enough.
+String? _extraForms(String word) {
+  final lower = word.toLowerCase();
+  var forms = _irregularForms[lower];
+  // кошка → кошек, белка → белок, копейка → копеек.
+  if (forms == null && lower.length >= 4 && lower.endsWith('ка')) {
+    final before = lower[lower.length - 3];
+    final head = lower.substring(0, lower.length - 2);
+    if ('йь'.contains(before)) {
+      forms = '${head.substring(0, head.length - 1)}ек';
+    } else if ('жшчщц'.contains(before)) {
+      forms = '${head}ек';
+    } else if (!'аеиоуыэюя'.contains(before)) {
+      forms = '$head(?:о|е)к';
+    }
+  }
+  if (forms == null) return null;
+  // A case-sensitive «Павел» must still match «Павла». Suppletive forms start
+  // with another letter, so swap the case of whatever comes first.
+  final capital = word[0] != lower[0];
+  return capital ? forms[0].toUpperCase() + forms.substring(1) : forms;
+}
+
 String _russianWordPattern(String word) {
   if (!_russianWord.hasMatch(word)) return RegExp.escape(word);
+  final regular = _regularWordPattern(word);
+  final extra = _extraForms(word);
+  return extra == null ? regular : '(?:$regular|$extra)';
+}
+
+String _regularWordPattern(String word) {
   final ending = _dictionaryEnding.firstMatch(word);
   var stem = word;
   if (ending != null && ending.start >= 2) {

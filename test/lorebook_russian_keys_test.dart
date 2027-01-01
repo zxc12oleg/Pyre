@@ -28,6 +28,36 @@ void main() {
     cases.forEach((k, t) => expect(fires(k, t), isTrue, reason: '$k / $t'));
   });
 
+  test('stem changes fire', () {
+    const cases = {
+      'день': 'с того дня',
+      'пёс': 'погладил пса',
+      'сон': 'не было сна',
+      'лев': 'рык льва',
+      'огонь': 'у огня',
+      'палец': 'кольцо с пальца',
+      'Павел': 'дом Павла',
+      'кошка': 'приют для кошек',
+      'девушка': 'пять девушек',
+      'белка': 'стая белок',
+      'копейка': 'ни копеек',
+      'окно': 'нет окон',
+      'сестра': 'у трёх сестёр',
+      'мать': 'письмо матери',
+      'друг': 'мои друзья',
+      'человек': 'толпа людей',
+      'ребёнок': 'смех детей',
+      'имя': 'нет имени',
+      'Чёрный пёс': 'след чёрного пса',
+    };
+    cases.forEach((k, t) => expect(fires(k, t), isTrue, reason: '$k / $t'));
+  });
+
+  test('case-sensitive keys keep their stem changes', () {
+    final entry = LoreEntry(id: 'e', keys: ['Павел'], caseSensitive: true);
+    expect(evaluateLoreEntryTrigger('дом Павла', entry).triggered, isTrue);
+  });
+
   test('look-alike words stay quiet', () {
     const cases = {
       'ад': 'мне надо идти',
